@@ -31,6 +31,7 @@
 #include "CEGUI/RenderEffect.h"
 
 #include <OgreRenderSystem.h>
+#include <OgreRoot.h>
 #include <OgreQuaternion.h>
 #include <OgreHardwareBufferManager.h>
 
@@ -164,8 +165,16 @@ OgreGeometryBuffer::~OgreGeometryBuffer()
 }
 
 //----------------------------------------------------------------------------//
+#ifdef CEGUI_USE_OGRE_HLMS
+static unsigned long s_lastResetFrame = ~0ul ;
+static Ogre::Viewport* s_lastResetViewport = nullptr ;
+#endif
+
 void OgreGeometryBuffer::draw() const
 {
+    if (d_batches.empty() && !d_effect)
+        return;
+
     if (!d_sync)
         syncHardwareBuffer();
 
@@ -225,19 +234,26 @@ void OgreGeometryBuffer::draw() const
         {
             // Set up clipping for this buffer
 #ifdef CEGUI_USE_OGRE_HLMS
-            if (i->clip)
+            const float l = i->clip ? scissorsLeft   : previousClipRect.left();
+            const float t = i->clip ? scissorsTop    : previousClipRect.top();
+            const float w = i->clip ? scissorsWidth  : previousClipRect.right();
+            const float h = i->clip ? scissorsHeight : previousClipRect.bottom();
+            const unsigned long frame = Ogre::Root::getSingleton().getNextFrameNumber() ;
+            if ( frame != s_lastResetFrame || currentViewport != s_lastResetViewport )
             {
-                currentViewport->setScissors(scissorsLeft, scissorsTop, scissorsWidth, scissorsHeight);
+                // Full reset once per frame/viewport to clear stale state from earlier Ogre passes
+                currentViewport->setScissors(l, t, w, h);
+                d_renderSystem._setViewport(nullptr);
+                d_renderSystem._setViewport(currentViewport);
+                s_lastResetFrame = frame ;
+                s_lastResetViewport = currentViewport ;
             }
-            else
+            else if ( l != currentViewport->getScissorLeft() || t != currentViewport->getScissorTop() ||
+                      w != currentViewport->getScissorWidth() || h != currentViewport->getScissorHeight() )
             {
-                currentViewport->setScissors(previousClipRect.left(), previousClipRect.top(),
-                                                previousClipRect.right(), previousClipRect.bottom());
+                currentViewport->setScissors(l, t, w, h);
+                d_renderSystem._setViewport(currentViewport);
             }
-
-            d_renderSystem._setViewport(nullptr);
-            d_renderSystem._setViewport(currentViewport);
-            //d_renderSystem._setViewport(currentViewport);
 #else
             d_renderSystem.setScissorTest(
                 i->clip, d_clipRect.left(), d_clipRect.top(),
@@ -258,10 +274,15 @@ void OgreGeometryBuffer::draw() const
     }
 
 #ifdef CEGUI_USE_OGRE_HLMS
-    currentViewport->setScissors(previousClipRect.left(), previousClipRect.top(),
-                                    previousClipRect.right(), previousClipRect.bottom());
-    d_renderSystem._setViewport(nullptr);
-    d_renderSystem._setViewport(currentViewport);
+    if ( currentViewport->getScissorLeft()   != previousClipRect.left() ||
+         currentViewport->getScissorTop()    != previousClipRect.top() ||
+         currentViewport->getScissorWidth()  != previousClipRect.right() ||
+         currentViewport->getScissorHeight() != previousClipRect.bottom() )
+    {
+        currentViewport->setScissors(previousClipRect.left(), previousClipRect.top(),
+                                        previousClipRect.right(), previousClipRect.bottom());
+        d_renderSystem._setViewport(currentViewport);
+    }
     //d_renderSystem._setViewport(previousViewport);
     //d_renderSystem._setViewport(currentViewport);
 #endif
